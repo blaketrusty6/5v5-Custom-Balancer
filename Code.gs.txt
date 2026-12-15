@@ -1,0 +1,1996 @@
+
+/*******************************************************
+ * LEAGUE OF LEGENDS TEAM GENERATOR
+ * Riot API Module - Version 1
+ *
+ * Region: North America
+ * Solo/Duo: 50 games (Queue 420)
+ * Flex: 30 games (Queue 440)
+ *
+ * Roles:
+ * TOP, JUNGLE, MIDDLE, BOTTOM, SUPPORT
+ *******************************************************/
+
+const RIOT_CONFIG = {
+  ACCOUNT_REGION: "americas",
+  PLATFORM: "na1",
+  MATCH_REGION: "americas",
+
+  SOLO_QUEUE: 420,
+  FLEX_QUEUE: 440,
+
+  SOLO_MATCH_COUNT: 15,
+  FLEX_MATCH_COUNT: 0,
+
+  BATCH_SIZE: 5,
+  BATCH_DELAY_MS: 7000,
+
+  SOLO_WEIGHT: 1,
+  FLEX_WEIGHT: 0,
+  SKILL_SOLO_WEIGHT: 0.90,
+  SKILL_FLEX_WEIGHT: 0.10,
+  RANK_DISTRIBUTION_VERSION: "Patch 16.24",
+  };
+
+
+/**
+ * Main test function.
+ * Run this from the Apps Script editor.
+ */
+
+function testRiotPlayer() {
+
+  const riotId = "Magnet Lad#MGNT";
+
+  const profile = getRiotPlayerProfile_(riotId);
+
+  const summary = {
+    riotId: profile.riotId,
+
+    ranks: profile.ranks,
+
+    soloGames: profile.soloStats.gamesAnalyzed,
+    soloWinRate: profile.soloStats.winRate,
+    soloRoles: profile.soloStats.roleCounts,
+
+    soloPercentile: profile.soloPercentile,
+    flexPercentile: profile.flexPercentile,
+    overallSkillScore: profile.overallSkillScore,
+    rankDistributionVersion: profile.rankDistributionVersion,
+
+    rolePreferences: profile.rolePreferences,
+    primaryRole: profile.soloStats.primaryRole,
+    primaryRoleScore: profile.soloStats.primaryRoleScore,
+    roleConfidence: profile.soloStats.roleConfidence,
+    retrieval: profile.retrieval
+  };
+
+  Logger.log(JSON.stringify(summary, null, 2));
+
+  }
+
+
+
+/**
+ * Retrieve a complete player profile.
+ */
+
+function getRiotPlayerProfile_(riotId) {
+
+  const apiKey = PropertiesService
+    .getScriptProperties()
+    .getProperty("RIOT_API_KEY");
+
+  if (!apiKey) {
+    throw new Error("Missing RIOT_API_KEY in Script Properties.");
+  }
+
+  const parts = riotId.split("#");
+
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error("Invalid Riot ID. Use GameName#TAG.");
+  }
+
+  const gameName = parts[0].trim();
+  const tagLine = parts[1].trim();
+
+  // 1. Resolve Riot ID to PUUID
+  const accountUrl =
+    `https://${RIOT_CONFIG.ACCOUNT_REGION}.api.riotgames.com` +
+    `/riot/account/v1/accounts/by-riot-id/` +
+    `${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`;
+
+  const account = riotGetJson_(accountUrl, apiKey);
+
+  const puuid = account.puuid;
+
+  // 2. Retrieve both ranked entries
+  const rankUrl =
+    `https://${RIOT_CONFIG.PLATFORM}.api.riotgames.com` +
+    `/lol/league/v4/entries/by-puuid/${encodeURIComponent(puuid)}`;
+
+  const leagueEntries = riotGetJson_(rankUrl, apiKey);
+
+  const soloRank = leagueEntries.find(
+    e => e.queueType === "RANKED_SOLO_5x5"
+  ) || null;
+
+  const flexRank = leagueEntries.find(
+    e => e.queueType === "RANKED_FLEX_SR"
+  ) || null;
+
+  // 3. Retrieve Solo/Duo match IDs
+  const soloMatchIds = getMatchIds_(
+    puuid,
+    RIOT_CONFIG.SOLO_QUEUE,
+    RIOT_CONFIG.SOLO_MATCH_COUNT,
+    apiKey
+  );
+
+  // 4. Retrieve Solo/Duo match details
+  const soloMatches = getMatchDetails_(
+    soloMatchIds,
+    apiKey
+  );
+
+  // 5. Analyze Solo/Duo history
+  const soloStats = analyzeMatches_(
+    soloMatches,
+    puuid
+  );
+
+  // 6. Empty Flex history (Flex rank is still retained)
+  const flexStats = analyzeMatches_([], puuid);
+
+  // 7. Role preference comes exclusively from Solo/Duo
+  const combinedRoles = combineRolePreferences_(
+    soloStats.roleScores,
+    flexStats.roleScores
+  );
+  const MIN_ROLE_MATCHES_FOR_AUTOMATIC = 10;
+
+  const hasSufficientRoleHistory =
+    soloStats.roleMatchesAnalyzed >=
+    MIN_ROLE_MATCHES_FOR_AUTOMATIC;
+
+  const rolePreferenceSource =
+    hasSufficientRoleHistory
+      ? "MATCH_HISTORY"
+      : "NEEDS_MANUAL";
+      // Format ranked information.
+    const formattedSoloRank = formatRank_(soloRank);
+    const formattedFlexRank = formatRank_(flexRank);
+
+    // Calculate population percentiles.
+    const soloPercentile = getRankPercentile_(
+      formattedSoloRank,
+      "SOLO"
+    );
+
+    const flexPercentile = getRankPercentile_(
+      formattedFlexRank,
+      "FLEX"
+    );
+
+    // Calculate combined skill score.
+    // If one queue is unranked, use the available queue.
+    let overallSkillScore = null;
+
+    if (soloPercentile !== null && flexPercentile !== null) {
+
+      overallSkillScore =
+        (soloPercentile * RIOT_CONFIG.SKILL_SOLO_WEIGHT) +
+        (flexPercentile * RIOT_CONFIG.SKILL_FLEX_WEIGHT);
+
+    } else if (soloPercentile !== null) {
+
+      overallSkillScore = soloPercentile;
+
+    } else if (flexPercentile !== null) {
+
+      overallSkillScore = flexPercentile;
+
+    }
+
+    return {
+
+      riotId: account.gameName + "#" + account.tagLine,
+      puuid: puuid,
+
+      ranks: {
+        solo: formattedSoloRank,
+        flex: formattedFlexRank
+      },
+
+      soloPercentile: soloPercentile,
+      flexPercentile: flexPercentile,
+      overallSkillScore: overallSkillScore,
+      skillScore: overallSkillScore,
+
+      rankDistributionVersion:
+        RIOT_CONFIG.RANK_DISTRIBUTION_VERSION,
+
+      soloStats: soloStats,
+      flexStats: flexStats,
+
+      rolePreferences: combinedRoles,
+      rolePreferenceSource: rolePreferenceSource,
+
+  roleConfidence: soloStats.roleConfidence,
+
+  primaryRole: soloStats.primaryRole,
+
+  secondaryRole: soloStats.secondaryRole,
+
+  needsManualRoleSelection: !hasSufficientRoleHistory,
+      retrieval: {
+        soloMatchesRequested: RIOT_CONFIG.SOLO_MATCH_COUNT,
+        soloMatchesRetrieved: soloMatches.length,
+        flexMatchesRequested: 0,
+        flexMatchesRetrieved: 0
+      }
+
+    };
+
+  }
+
+
+
+/**
+ * Retrieve match IDs for a specific queue.
+ */
+function getMatchIds_(puuid, queueId, count, apiKey) {
+
+  const url =
+    `https://${RIOT_CONFIG.MATCH_REGION}.api.riotgames.com` +
+    `/lol/match/v5/matches/by-puuid/${encodeURIComponent(puuid)}/ids` +
+    `?queue=${queueId}&start=0&count=${count}`;
+
+  return riotGetJson_(url, apiKey);
+
+  }
+
+
+/**
+ * Retrieve match details in batches.
+ * Uses fetchAll to avoid making every request sequentially.
+ */
+
+
+function getMatchDetails_(matchIds, apiKey) {
+
+  const matches = [];
+  const batchSize = RIOT_CONFIG.BATCH_SIZE;
+
+  Logger.log(
+    "Retrieving " + matchIds.length + " matches in batches of " +
+    batchSize
+  );
+
+  for (let i = 0; i < matchIds.length; i += batchSize) {
+
+    const batch = matchIds.slice(i, i + batchSize);
+
+    // Build concurrent requests.
+    const requests = batch.map(matchId => ({
+      url:
+        `https://${RIOT_CONFIG.MATCH_REGION}.api.riotgames.com` +
+        `/lol/match/v5/matches/${encodeURIComponent(matchId)}`,
+
+      method: "get",
+
+      headers: {
+        "X-Riot-Token": apiKey
+      },
+
+      muteHttpExceptions: true
+    }));
+
+    // Send the batch concurrently.
+    riotWaitForCapacity_(requests.length);
+
+  const responses = UrlFetchApp.fetchAll(requests);
+
+    // Process each response.
+    responses.forEach((response, index) => {
+
+      const code = response.getResponseCode();
+
+      if (code === 200) {
+
+        matches.push(JSON.parse(response.getContentText()));
+
+      } else if (code === 429 || (code >= 500 && code <= 599)) {
+
+        // Retry unsuccessful requests individually.
+        const matchId = batch[index];
+
+        const retryUrl =
+          `https://${RIOT_CONFIG.MATCH_REGION}.api.riotgames.com` +
+          `/lol/match/v5/matches/${encodeURIComponent(matchId)}`;
+
+        matches.push(riotGetJson_(retryUrl, apiKey));
+
+      } else {
+
+        throw new Error(
+          "Match API error " + code +
+          ": " + response.getContentText()
+        );
+
+      }
+
+    });
+
+    Logger.log(
+      "Retrieved " + matches.length + "/" + matchIds.length +
+      " matches."
+    );
+
+    // Wait between batches, not individual requests.
+    if (i + batchSize < matchIds.length) {
+      Utilities.sleep(RIOT_CONFIG.BATCH_DELAY_MS);
+    }
+
+  }
+
+  Logger.log("Match retrieval complete.");
+
+  return matches;
+
+  }
+
+
+
+
+/**
+ * Generic Riot API GET with retry handling.
+ */
+
+function riotGetJson_(url, apiKey) {
+
+  const options = {
+    method: "get",
+    headers: {
+      "X-Riot-Token": apiKey
+    },
+    muteHttpExceptions: true
+  };
+
+  const maxAttempts = 4;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+
+    riotWaitForCapacity_(1);
+
+  const response = UrlFetchApp.fetch(url, options);
+    const code = response.getResponseCode();
+
+    if (code === 200) {
+      return JSON.parse(response.getContentText());
+    }
+
+    const headers = response.getAllHeaders();
+
+    // Handle rate limiting.
+    if (code === 429) {
+
+      const retryHeader = Object.keys(headers).find(
+        key => key.toLowerCase() === "retry-after"
+      );
+
+      const retryAfter = retryHeader
+        ? Number(headers[retryHeader])
+        : 5;
+
+      const waitSeconds = Math.max(
+        1,
+        Number.isFinite(retryAfter) ? retryAfter : 5
+      );
+
+      Logger.log(
+        "Riot rate limit reached. Waiting " +
+        waitSeconds + " seconds."
+      );
+
+      Utilities.sleep(waitSeconds * 1000);
+
+      continue;
+    }
+
+    // Retry temporary Riot server errors.
+    if (code >= 500 && code <= 599) {
+
+      const waitSeconds = Math.pow(2, attempt + 1);
+
+      Logger.log(
+        "Riot server error " + code +
+        ". Retrying in " + waitSeconds + " seconds."
+      );
+
+      Utilities.sleep(waitSeconds * 1000);
+
+      continue;
+    }
+
+    // Other errors are not automatically retried.
+    throw new Error(
+      `Riot API error ${code}: ${response.getContentText()}`
+    );
+
+  }
+
+  throw new Error(
+    "Riot API failed after " + maxAttempts + " attempts."
+  );
+
+  }
+
+
+
+/**
+ * Format ranked information.
+ */
+
+function formatRank_(entry) {
+
+  if (!entry) {
+    return {
+      display: "Unranked",
+      tier: null,
+      division: null,
+      lp: null,
+      wins: 0,
+      losses: 0,
+      winRate: 0
+    };
+  }
+
+  return {
+    display:
+      `${entry.tier} ${entry.rank} (${entry.leaguePoints} LP)`,
+
+    tier: entry.tier,
+    division: entry.rank,
+    lp: entry.leaguePoints,
+
+    wins: entry.wins,
+    losses: entry.losses,
+
+    winRate:
+      entry.wins + entry.losses > 0
+        ? entry.wins / (entry.wins + entry.losses)
+        : 0
+  };
+
+  }
+
+
+
+/**
+ * North America rank distributions.
+ * Source: League of Graphs, Patch 16.24.
+ * Percentages are rounded source values and normalized below.
+ *
+ * Entries are ordered from highest rank to lowest rank.
+ */
+function getRankDistribution_(queueType) {
+
+  const solo = [
+    ["CHALLENGER", 0.017],
+    ["GRANDMASTER", 0.04],
+    ["MASTER", 0.77],
+    ["DIAMOND I", 0.61],
+    ["DIAMOND II", 1.2],
+    ["DIAMOND III", 0.57],
+    ["DIAMOND IV", 1.4],
+    ["EMERALD I", 3.1],
+    ["EMERALD II", 1.9],
+    ["EMERALD III", 2.6],
+    ["EMERALD IV", 5.2],
+    ["PLATINUM I", 2.4],
+    ["PLATINUM II", 3.5],
+    ["PLATINUM III", 4.3],
+    ["PLATINUM IV", 7.2],
+    ["GOLD I", 3.6],
+    ["GOLD II", 5.2],
+    ["GOLD III", 5.9],
+    ["GOLD IV", 8.6],
+    ["SILVER I", 4.2],
+    ["SILVER II", 5.3],
+    ["SILVER III", 5.3],
+    ["SILVER IV", 6.1],
+    ["BRONZE I", 3.5],
+    ["BRONZE II", 4.1],
+    ["BRONZE III", 4.0],
+    ["BRONZE IV", 5.0],
+    ["IRON I", 2.0],
+    ["IRON II", 1.1],
+    ["IRON III", 0.58],
+    ["IRON IV", 0.65]
+  ];
+
+  const flex = [
+    ["CHALLENGER", 0.0082],
+    ["GRANDMASTER", 0.016],
+    ["MASTER", 0.3],
+    ["DIAMOND I", 0.45],
+    ["DIAMOND II", 0.74],
+    ["DIAMOND III", 0.45],
+    ["DIAMOND IV", 1.1],
+    ["EMERALD I", 3.1],
+    ["EMERALD II", 1.9],
+    ["EMERALD III", 2.5],
+    ["EMERALD IV", 3.6],
+    ["PLATINUM I", 2.3],
+    ["PLATINUM II", 3.2],
+    ["PLATINUM III", 3.7],
+    ["PLATINUM IV", 4.9],
+    ["GOLD I", 3.1],
+    ["GOLD II", 4.5],
+    ["GOLD III", 5.1],
+    ["GOLD IV", 6.6],
+    ["SILVER I", 4.5],
+    ["SILVER II", 6.8],
+    ["SILVER III", 6.9],
+    ["SILVER IV", 7.5],
+    ["BRONZE I", 4.4],
+    ["BRONZE II", 5.1],
+    ["BRONZE III", 5.3],
+    ["BRONZE IV", 6.7],
+    ["IRON I", 3.4],
+    ["IRON II", 1.4],
+    ["IRON III", 0.48],
+    ["IRON IV", 0.38]
+  ];
+
+  const entries =
+    queueType === "FLEX" ? flex : solo;
+
+  const totalShare = entries.reduce(
+    (sum, entry) => sum + entry[1],
+    0
+  );
+
+  let cumulative = 0;
+  const distribution = {};
+
+  entries.forEach(entry => {
+
+    const rankKey = entry[0];
+    const share = entry[1];
+
+    cumulative += share;
+
+    distribution[rankKey] =
+      (cumulative / totalShare) * 100;
+
+  });
+
+  return distribution;
+
+  }
+
+
+/**
+ * Calculate a player's percentile score.
+ *
+ * Returns 0-100, where higher is better.
+ * Default queue is Solo/Duo.
+ */
+function getRankPercentile_(rank, queueType) {
+
+  if (!rank || !rank.tier) {
+    return null;
+  }
+
+  const tier = rank.tier.toUpperCase();
+
+  // Master+ have no standard divisions.
+  if (
+    tier === "MASTER" ||
+    tier === "GRANDMASTER" ||
+    tier === "CHALLENGER"
+  ) {
+
+    const distribution =
+      getRankDistribution_(queueType || "SOLO");
+
+    const topPercent = distribution[tier];
+
+    return topPercent === undefined
+      ? null
+      : 100 - topPercent;
+
+  }
+
+  if (!rank.division) {
+    return null;
+  }
+
+  const division = rank.division.toUpperCase();
+  const rankKey = tier + " " + division;
+
+  const distribution =
+    getRankDistribution_(queueType || "SOLO");
+
+  if (distribution[rankKey] === undefined) {
+    return null;
+  }
+
+  // Rank keys are ordered highest to lowest.
+  const rankKeys = Object.keys(distribution);
+  const index = rankKeys.indexOf(rankKey);
+
+  const currentTop = distribution[rankKey];
+
+  // The preceding entry is the next higher rank.
+  const betterTop =
+    index > 0
+      ? distribution[rankKeys[index - 1]]
+      : 0;
+
+  // Only interpolate LP within standard divisions.
+  const lp = Math.max(
+    0,
+    Math.min(100, Number(rank.lp) || 0)
+  );
+
+  const interpolatedTop =
+    currentTop -
+    ((currentTop - betterTop) * (lp / 100));
+
+  return 100 - interpolatedTop;
+
+  }
+
+
+/**
+ * Analyze a player's position and champion history.
+ *
+ * IMPORTANT:
+ * Riot API returns SUPPORT as "UTILITY".
+ * We convert UTILITY to SUPPORT immediately.
+ */
+
+function analyzeMatches_(matches, puuid) { 
+
+  const roles = {
+    TOP: 0,
+    JUNGLE: 0,
+    MIDDLE: 0,
+    BOTTOM: 0,
+    SUPPORT: 0
+  };
+
+  const champions = {};
+  const matchHistory = [];
+
+  let wins = 0;
+  let validMatches = 0;
+  let roleMatchesAnalyzed = 0;
+  let weightedRoleTotal = 0;
+
+  const roleWeights = {
+    TOP: 0,
+    JUNGLE: 0,
+    MIDDLE: 0,
+    BOTTOM: 0,
+    SUPPORT: 0
+  };
+
+  matches.forEach((match, index) => {
+
+    const info = match.info;
+
+    const player = info.participants.find(
+      p => p.puuid === puuid
+    );
+
+    if (!player) return;
+
+    validMatches++;
+
+    if (player.win) wins++;
+
+    let role =
+      player.teamPosition || player.individualPosition;
+
+    if (role === "UTILITY") {
+      role = "SUPPORT";
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(roles, role)) {
+      role = null;
+    }
+
+    if (role) {
+
+      roleMatchesAnalyzed++;
+      roles[role]++;
+
+      const recencyWeight =
+        matches.length > 1
+          ? 1 - (0.5 * index / (matches.length - 1))
+          : 1;
+
+      roleWeights[role] += recencyWeight;
+      weightedRoleTotal += recencyWeight;
+    }
+
+    const champion = player.championName;
+
+    champions[champion] =
+      (champions[champion] || 0) + 1;
+
+    matchHistory.push({
+      matchId: match.metadata.matchId,
+      gameDate: info.gameCreation,
+      queueId: info.queueId,
+      champion: champion,
+      role: role,
+      win: player.win
+    });
+
+  });
+
+  const roleScores = {};
+
+  Object.keys(roleWeights).forEach(role => {
+
+    roleScores[role] =
+      weightedRoleTotal > 0
+        ? roleWeights[role] / weightedRoleTotal
+        : 0;
+
+  });
+
+  // Only consider roles with actual recorded history.
+  const sortedRoles = Object.entries(roleScores)
+    .filter(entry => entry[1] > 0)
+    .sort((a, b) => b[1] - a[1]);
+
+  const primaryRole =
+    sortedRoles.length > 0 ? sortedRoles[0][0] : null;
+
+  const primaryRoleScore =
+    sortedRoles.length > 0 ? sortedRoles[0][1] : 0;
+
+  const secondaryRole =
+    sortedRoles.length > 1 ? sortedRoles[1][0] : null;
+
+  const secondaryRoleScore =
+    sortedRoles.length > 1 ? sortedRoles[1][1] : 0;
+
+  // Confidence is based on identifiable role matches,
+  // not merely the number of retrieved matches.
+  const sampleSizeFactor =
+    Math.min(roleMatchesAnalyzed / 10, 1);
+
+  const roleConfidence =
+    roleMatchesAnalyzed > 0
+      ? primaryRoleScore * sampleSizeFactor
+      : 0;
+
+  return {
+
+    gamesAnalyzed: validMatches,
+    roleMatchesAnalyzed: roleMatchesAnalyzed,
+
+    wins: wins,
+    losses: validMatches - wins,
+
+    winRate:
+      validMatches > 0
+        ? wins / validMatches
+        : 0,
+
+    roleCounts: roles,
+    roleScores: roleScores,
+
+    primaryRole: primaryRole,
+    primaryRoleScore: primaryRoleScore,
+
+    secondaryRole: secondaryRole,
+    secondaryRoleScore: secondaryRoleScore,
+
+    roleConfidence: roleConfidence,
+
+    championCounts: champions,
+    matchHistory: matchHistory
+
+  };
+
+  }
+
+
+
+
+function combineRolePreferences_(solo, flex) {
+
+  const combined = {};
+
+  const roles = [
+    "TOP",
+    "JUNGLE",
+    "MIDDLE",
+    "BOTTOM",
+    "SUPPORT"
+  ];
+
+  roles.forEach(role => {
+
+    const soloScore = Number(solo && solo[role]) || 0;
+    const flexScore = Number(flex && flex[role]) || 0;
+
+    combined[role] =
+      (soloScore * RIOT_CONFIG.SOLO_WEIGHT) +
+      (flexScore * RIOT_CONFIG.FLEX_WEIGHT);
+
+  });
+
+  return Object.fromEntries(
+    Object.entries(combined).sort(
+      (a, b) => b[1] - a[1]
+    )
+  );
+
+  }
+
+
+/**
+ * Retrieves profiles for multiple Riot IDs.
+ * Each player is processed independently so one failure
+ * does not prevent the remaining players from loading.
+ */
+function getAllPlayers_(riotIds) {
+
+  if (!Array.isArray(riotIds) || riotIds.length !== 10) {
+    throw new Error("Please provide exactly 10 Riot IDs.");
+  }
+
+  // Clean up IDs and remove empty entries.
+  const cleanedIds = riotIds.map(id => String(id || "").trim());
+
+  if (cleanedIds.some(id => !id || !id.includes("#"))) {
+    throw new Error(
+      "Every player must have a Riot ID in GameName#TAG format."
+    );
+  }
+
+  // Prevent duplicate Riot IDs.
+  const normalizedIds = cleanedIds.map(id => id.toLowerCase());
+
+  if (new Set(normalizedIds).size !== 10) {
+    throw new Error("Duplicate Riot IDs were entered.");
+  }
+
+  const players = [];
+  const failures = [];
+
+  Logger.log("Starting retrieval for " + cleanedIds.length + " players.");
+
+  cleanedIds.forEach((riotId, index) => {
+
+    Logger.log(
+      "Processing player " + (index + 1) + "/10: " + riotId
+    );
+
+    try {
+
+      const profile = getRiotPlayerProfile_(riotId);
+
+      players.push({
+        slot: index + 1,
+        riotId: profile.riotId,
+        profile: profile
+      });
+
+      Logger.log("SUCCESS: " + riotId);
+
+    } catch (error) {
+
+      failures.push({
+        slot: index + 1,
+        riotId: riotId,
+        error: error.message || String(error)
+      });
+
+      Logger.log(
+        "FAILED: " + riotId + " — " + error.message
+      );
+
+    }
+
+  });
+
+  const result = {
+    totalPlayers: cleanedIds.length,
+    successfulPlayers: players.length,
+    failedPlayers: failures.length,
+    players: players,
+    failures: failures
+  };
+
+  Logger.log("========== RETRIEVAL SUMMARY ==========");
+  Logger.log("Successful: " + result.successfulPlayers);
+  Logger.log("Failed: " + result.failedPlayers);
+
+  if (failures.length > 0) {
+    Logger.log("Failures: " + JSON.stringify(failures, null, 2));
+  }
+
+  return result;
+  }
+
+
+/**
+ * Test retrieval for all 10 players.
+ */
+function testAllPlayers() {
+
+  const riotIds = [
+    "Magnet Lad#MGNT",
+    "Known#0347",
+    "Apal#212",
+    "Uly#9001",
+    "Chremity#2728",
+    "Drosha#4586",
+    "Penance#judge",
+    "bambily#beebo",
+    "Rattrap#mari",
+    "Lupi#GGEZ"
+  ];
+
+  const result = getAllPlayers_(riotIds);
+
+  const summary = result.players.map(player => ({
+    slot: player.slot,
+    riotId: player.riotId,
+    soloRank: player.profile.ranks.solo.display,
+    flexRank: player.profile.ranks.flex.display,
+    soloGames: player.profile.soloStats.gamesAnalyzed,
+    flexGames: player.profile.flexStats.gamesAnalyzed,
+    rolePreferences: player.profile.rolePreferences
+  }));
+
+  Logger.log("========== PLAYER RESULTS ==========");
+  Logger.log(JSON.stringify(summary, null, 2));
+
+  Logger.log("========== FAILURES ==========");
+  Logger.log(JSON.stringify(result.failures, null, 2));
+
+  }
+
+
+/**
+ * Centralized Riot API rate limiter.
+ *
+ * Maximum 85 requests in any rolling 120-second window.
+ * Shared across all functions and executions in this script.
+ */
+function riotWaitForCapacity_(requestCount) {
+
+  const MAX_REQUESTS = 85;
+  const WINDOW_MS = 120000;
+  const PROPERTY_KEY = "RIOT_REQUEST_TIMESTAMPS";
+
+  if (requestCount > MAX_REQUESTS) {
+    throw new Error("Request batch exceeds rate limiter capacity.");
+  }
+
+  const properties = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+
+  while (true) {
+
+    let waitMs = 0;
+
+    lock.waitLock(30000);
+
+    try {
+
+      const now = Date.now();
+
+      let timestamps = JSON.parse(
+        properties.getProperty(PROPERTY_KEY) || "[]"
+      );
+
+      // Remove requests outside the rolling 120-second window.
+      timestamps = timestamps.filter(
+        timestamp => now - timestamp < WINDOW_MS
+      );
+
+      if (timestamps.length + requestCount <= MAX_REQUESTS) {
+
+        // Reserve capacity for these requests.
+        for (let i = 0; i < requestCount; i++) {
+          timestamps.push(now);
+        }
+
+        properties.setProperty(
+          PROPERTY_KEY,
+          JSON.stringify(timestamps)
+        );
+
+      } else {
+
+        // Wait until enough previous requests expire.
+        const requestsToExpire =
+          timestamps.length + requestCount - MAX_REQUESTS;
+
+        const expirationTime =
+          timestamps[requestsToExpire - 1] + WINDOW_MS;
+
+        waitMs = Math.max(100, expirationTime - now + 100);
+
+      }
+
+    } finally {
+
+      lock.releaseLock();
+
+    }
+
+    if (waitMs === 0) {
+      return;
+    }
+
+    Logger.log(
+      "Riot API rate limiter: waiting " +
+      Math.ceil(waitMs / 1000) + " seconds."
+    );
+
+    Utilities.sleep(waitMs);
+
+  }
+
+  }
+
+
+
+function testRankPercentile() {
+
+  const testRanks = [
+    { tier: "GOLD", division: "IV", lp: 0 },
+    { tier: "GOLD", division: "IV", lp: 50 },
+    { tier: "GOLD", division: "IV", lp: 99 },
+    { tier: "PLATINUM", division: "II", lp: 50 },
+    { tier: "EMERALD", division: "I", lp: 75 },
+    { tier: "DIAMOND", division: "IV", lp: 25 },
+    { tier: "MASTER", division: "I", lp: 100 },
+    { tier: "GRANDMASTER", division: "I", lp: 500 },
+    { tier: "CHALLENGER", division: "I", lp: 1000 }
+  ];
+
+  ["SOLO", "FLEX"].forEach(queue => {
+
+    Logger.log("========== " + queue + " ==========");
+
+    testRanks.forEach(rank => {
+
+      const score = getRankPercentile_(rank, queue);
+
+      Logger.log(
+        `${rank.tier} ${rank.division} ${rank.lp} LP: ` +
+        score.toFixed(2)
+      );
+
+    });
+
+  });
+
+  }
+
+
+
+
+function optimizeTeams_(profiles, options) {
+
+  const ROLES = [
+    "TOP",
+    "JUNGLE",
+    "MIDDLE",
+    "BOTTOM",
+    "SUPPORT"
+  ];
+
+  const settings = options || {};
+  const skillTolerance =
+    settings.skillBalanceTolerance !== undefined
+      ? settings.skillBalanceTolerance
+      : 1.0;
+
+  const MINIMUM_SWAPS = 2;
+  const MAX_COMBINATIONS = 3;
+  const EPSILON = 0.000001;
+
+  if (!Array.isArray(profiles) || profiles.length !== 10) {
+    throw new Error("The optimizer requires exactly 10 player profiles.");
+  }
+
+  const playerIds = profiles.map(p => p.puuid || p.riotId);
+
+  if (playerIds.some(id => !id) ||
+      new Set(playerIds).size !== 10) {
+    throw new Error("All 10 players must have unique identifiers.");
+  }
+
+  const players = profiles.map(profile => {
+
+    if (
+      typeof profile.overallSkillScore !== "number" ||
+      !Number.isFinite(profile.overallSkillScore)
+    ) {
+      throw new Error(
+        profile.riotId +
+        " has no usable skill score. " +
+        "Enter a previous Solo/Duo rank manually."
+      );
+    }
+
+    return {
+      profile: profile,
+      skillScore: profile.overallSkillScore
+    };
+  });
+
+  // Generate all unique 5v5 splits.
+  // Player 0 is always on Team A to avoid mirrored duplicates.
+  const splits = [];
+
+  function generateSplits(start, selected) {
+
+    if (selected.length === 4) {
+
+      const teamAIndices = [0].concat(selected);
+
+      const teamBIndices = players
+        .map((p, i) => i)
+        .filter(i => !teamAIndices.includes(i));
+
+      const teamA = teamAIndices.map(i => players[i]);
+      const teamB = teamBIndices.map(i => players[i]);
+
+      const avgA =
+        teamA.reduce((sum, p) => sum + p.skillScore, 0) / 5;
+
+      const avgB =
+        teamB.reduce((sum, p) => sum + p.skillScore, 0) / 5;
+
+      splits.push({
+        teamA: teamA,
+        teamB: teamB,
+        teamAIndices: teamAIndices,
+        skillGap: Math.abs(avgA - avgB),
+        avgA: avgA,
+        avgB: avgB
+      });
+
+      return;
+    }
+
+    for (let i = start; i < players.length; i++) {
+      selected.push(i);
+      generateSplits(i + 1, selected);
+      selected.pop();
+    }
+  }
+
+  generateSplits(1, []);
+
+  const minimumSkillGap = Math.min(
+    ...splits.map(split => split.skillGap)
+  );
+
+  const eligibleSplits = splits.filter(
+    split => split.skillGap <= minimumSkillGap + skillTolerance
+  );
+
+  // Generate every possible one-player-per-role assignment.
+  function generateRoleAssignments_(team) {
+
+    const assignments = [];
+
+    function assignRole(roleIndex, usedPlayers, assignment, score) {
+
+      if (roleIndex === ROLES.length) {
+        assignments.push({
+          assignment: Object.assign({}, assignment),
+          roleFit: score
+        });
+        return;
+      }
+
+      const role = ROLES[roleIndex];
+
+      team.forEach((player, playerIndex) => {
+
+        if (usedPlayers.has(playerIndex)) return;
+
+        const preferences =
+          player.profile.rolePreferences || {};
+
+        const preferenceScore =
+          Number(preferences[role]) || 0;
+
+        usedPlayers.add(playerIndex);
+        assignment[role] = player;
+
+        assignRole(
+          roleIndex + 1,
+          usedPlayers,
+          assignment,
+          score + preferenceScore
+        );
+
+        usedPlayers.delete(playerIndex);
+        delete assignment[role];
+      });
+    }
+
+    assignRole(0, new Set(), {}, 0);
+
+    return assignments;
+  }
+
+  // Determine whether the assigned role is the player's
+  // highest positive role preference.
+  function isPrimaryRole_(profile, assignedRole) {
+
+    const preferences = profile.rolePreferences || {};
+
+    const scores = ROLES.map(role => ({
+      role: role,
+      score: Number(preferences[role]) || 0
+    }));
+
+    const highestScore = Math.max(
+      ...scores.map(item => item.score)
+    );
+
+    // Do not count players with no meaningful role preference.
+    if (highestScore <= 0) return false;
+
+    return (
+      (Number(preferences[assignedRole]) || 0) >=
+      highestScore - EPSILON
+    );
+  }
+
+  // Format an assigned team.
+  function formatTeam_(assignment) {
+
+    return ROLES.map(role => {
+
+      const player = assignment[role];
+      const profile = player.profile;
+
+      return {
+        riotId: profile.riotId,
+        puuid: profile.puuid,
+        role: role,
+        overallSkillScore: player.skillScore,
+
+        rolePreferenceScore:
+          Number(
+            (profile.rolePreferences || {})[role]
+          ) || 0,
+
+        isPrimaryRole:
+          isPrimaryRole_(profile, role),
+
+        ranks: profile.ranks
+      };
+    });
+  }
+
+  // Rank candidates using the existing priorities:
+  // 1. Highest combined role preference.
+  // 2. Lowest role-specific matchup gap.
+  // 3. Lowest overall skill gap as a tie-breaker.
+  function isBetterCandidate_(candidate, current) {
+
+    if (!current) return true;
+
+    if (
+      candidate.totalRoleFit >
+      current.totalRoleFit + EPSILON
+    ) return true;
+
+    if (
+      candidate.totalRoleFit <
+      current.totalRoleFit - EPSILON
+    ) return false;
+
+    if (
+      candidate.matchupGap <
+      current.matchupGap - EPSILON
+    ) return true;
+
+    if (
+      candidate.matchupGap >
+      current.matchupGap + EPSILON
+    ) return false;
+
+    return candidate.split.skillGap <
+      current.split.skillGap;
+  }
+
+  // Keep only the best role assignment for each distinct
+  // player split. This prevents role variations of the same
+  // split from occupying all three result slots.
+  const bestCandidatesBySplit = [];
+
+  eligibleSplits.forEach(split => {
+
+    const assignmentsA =
+      generateRoleAssignments_(split.teamA);
+
+    const assignmentsB =
+      generateRoleAssignments_(split.teamB);
+
+    let bestForSplit = null;
+
+    assignmentsA.forEach(a => {
+
+      assignmentsB.forEach(b => {
+
+        const totalRoleFit = a.roleFit + b.roleFit;
+
+        let matchupGap = 0;
+
+        ROLES.forEach(role => {
+          matchupGap += Math.abs(
+            a.assignment[role].skillScore -
+            b.assignment[role].skillScore
+          );
+        });
+
+        matchupGap /= ROLES.length;
+
+        const candidate = {
+          split: split,
+          assignmentA: a.assignment,
+          assignmentB: b.assignment,
+          totalRoleFit: totalRoleFit,
+          matchupGap: matchupGap
+        };
+
+        if (isBetterCandidate_(candidate, bestForSplit)) {
+          bestForSplit = candidate;
+        }
+      });
+    });
+
+    if (bestForSplit) {
+      bestCandidatesBySplit.push(bestForSplit);
+    }
+  });
+
+  // Rank all distinct player splits.
+  bestCandidatesBySplit.sort((a, b) => {
+
+    if (Math.abs(a.totalRoleFit - b.totalRoleFit) > EPSILON) {
+      return b.totalRoleFit - a.totalRoleFit;
+    }
+
+    if (Math.abs(a.matchupGap - b.matchupGap) > EPSILON) {
+      return a.matchupGap - b.matchupGap;
+    }
+
+    return a.split.skillGap - b.split.skillGap;
+  });
+
+  // Require at least two players to switch sides in each
+  // direction between any two selected combinations.
+  function swapsBetween_(candidateA, candidateB) {
+
+    const setA = new Set(candidateA.split.teamAIndices);
+
+    const sharedPlayers = candidateB.split.teamAIndices
+      .filter(index => setA.has(index))
+      .length;
+
+    return 5 - sharedPlayers;
+  }
+
+  const selectedCandidates = [];
+
+  bestCandidatesBySplit.forEach(candidate => {
+
+    if (selectedCandidates.length >= MAX_COMBINATIONS) {
+      return;
+    }
+
+    const sufficientlyDifferent = selectedCandidates.every(
+      selected =>
+        swapsBetween_(candidate, selected) >= MINIMUM_SWAPS
+    );
+
+    if (sufficientlyDifferent) {
+      selectedCandidates.push(candidate);
+    }
+  });
+
+  if (selectedCandidates.length === 0) {
+    throw new Error("Unable to generate a valid team arrangement.");
+  }
+
+  // Format each selected combination.
+  function formatCombination_(candidate, index) {
+
+    const teamAPlayers = formatTeam_(candidate.assignmentA);
+    const teamBPlayers = formatTeam_(candidate.assignmentB);
+
+    const primaryA = teamAPlayers.filter(
+      player => player.isPrimaryRole
+    ).length;
+
+    const primaryB = teamBPlayers.filter(
+      player => player.isPrimaryRole
+    ).length;
+
+    const metrics = {
+      skillGap: candidate.split.skillGap,
+      totalRolePreferenceScore: candidate.totalRoleFit,
+      averageRoleMatchupGap: candidate.matchupGap,
+
+      primaryRoleAssignments: primaryA + primaryB,
+      primaryRoleAssignmentsA: primaryA,
+      primaryRoleAssignmentsB: primaryB
+    };
+
+    return {
+      label: ["Primary", "Backup 1", "Backup 2"][index],
+
+      teams: {
+        A: {
+          players: teamAPlayers
+        },
+        B: {
+          players: teamBPlayers
+        }
+      },
+
+      metrics: metrics
+    };
+  }
+
+  const combinations = selectedCandidates.map(
+    (candidate, index) =>
+      formatCombination_(candidate, index)
+  );
+
+  // Keep top-level teams and metrics for compatibility
+  // with any existing code that still reads the primary result.
+  return {
+    combinations: combinations,
+    teams: combinations[0].teams,
+    metrics: Object.assign(
+      {
+        minimumPossibleSkillGap: minimumSkillGap,
+        skillBalanceTolerance: skillTolerance,
+        eligibleTeamSplits: eligibleSplits.length
+      },
+      combinations[0].metrics
+    )
+  };
+  }
+
+
+
+
+function testTeamOptimizer() {
+
+  const riotIds = [
+    "Magnet Lad#MGNT",
+    "Known#0347",
+    "Apal#212",
+    "Uly#9001",
+    "Chremity#2728",
+    "Drosha#4586",
+    "Penance#judge",
+    "bambily#beebo",
+    "Rattrap#mari",
+    "Lupi#GGEZ"
+  ];
+
+  // Retrieve all player profiles.
+  const retrieval = getAllPlayers_(riotIds);
+
+  // Verify retrieval was successful.
+  if (retrieval.failedPlayers > 0) {
+    throw new Error(
+      retrieval.failedPlayers +
+      " players failed retrieval. Cannot optimize teams."
+    );
+  }
+
+  // Extract the actual profiles from the wrapper objects.
+  const profiles = retrieval.players.map(
+    player => player.profile
+  );
+
+  const manualRanks = {
+
+  "Chremity#2728": {
+    tier: "GOLD",
+    division: "II",
+    lp: 45
+  },
+
+  "Known#0347": {
+    tier: "PLATINUM",
+    division: "IV",
+    lp: 20
+  }
+
+  };
+
+  // Apply manual ranks where Riot has no current Solo/Duo rank.
+  profiles.forEach(profile => {
+
+  const manualRank = manualRanks[profile.riotId];
+
+  applyManualSoloRankFallback_(profile, manualRank);
+
+  });
+  Logger.log("Passing " + profiles.length + " profiles to optimizer.");
+
+  // Optimize teams.
+  const result = optimizeTeams_(profiles);
+
+  Logger.log("========== TEAM GENERATION RESULTS ==========");
+  Logger.log(JSON.stringify(result, null, 2));
+
+  }
+
+
+
+function applyManualSoloRankFallback_(profile, manualRank) { 
+
+  // Never override a valid current Riot Solo/Duo rank.
+  if (profile.ranks.solo && profile.ranks.solo.tier) {
+    profile.soloRankSource = "RIOT_CURRENT";
+    return profile;
+  }
+
+  // No manual rank supplied (user skipped).
+  if (!manualRank) {
+    profile.soloRankSource = "MISSING";
+    profile.overallSkillScore = null;
+    profile.skillScore = null;
+    return profile;
+  }
+
+  const validTiers = [
+    "IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM",
+    "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER",
+    "CHALLENGER"
+  ];
+
+  const tier = String(manualRank.tier || "").toUpperCase();
+  const division = String(manualRank.division || "").toUpperCase();
+
+  if (!validTiers.includes(tier)) {
+    throw new Error("Invalid manual rank tier: " + tier);
+  }
+
+  const lp = Number(manualRank.lp);
+
+  if (
+    manualRank.lp === undefined ||
+    manualRank.lp === null ||
+    String(manualRank.lp).trim() === "" ||
+    !Number.isFinite(lp) ||
+    lp < 0
+  ) {
+    throw new Error("Manual rank LP must be a valid non-negative number.");
+  }
+
+  const apexTier = [
+    "MASTER", "GRANDMASTER", "CHALLENGER"
+  ].includes(tier);
+
+  if (
+    !apexTier &&
+    !["IV", "III", "II", "I"].includes(division)
+  ) {
+    throw new Error("Invalid division for manual rank: " + division);
+  }
+
+  const formattedRank = {
+    display: apexTier
+      ? tier + " (" + lp + " LP) [Manual]"
+      : tier + " " + division + " (" + lp + " LP) [Manual]",
+
+    tier: tier,
+    division: apexTier ? null : division,
+    lp: lp,
+    wins: 0,
+    losses: 0,
+    winRate: 0,
+    source: "MANUAL_PREVIOUS"
+  };
+
+  const manualPercentile = getRankPercentile_(
+    formattedRank,
+    "SOLO"
+  );
+
+  if (manualPercentile === null) {
+    throw new Error("Could not calculate percentile for manual rank.");
+  }
+
+  profile.ranks.solo = formattedRank;
+  profile.soloPercentile = manualPercentile;
+  profile.soloRankSource = "MANUAL_PREVIOUS";
+
+  const soloWeight = RIOT_CONFIG.SKILL_SOLO_WEIGHT;
+  const flexWeight = RIOT_CONFIG.SKILL_FLEX_WEIGHT;
+  const flexPercentile = profile.flexPercentile;
+
+  if (
+    typeof flexPercentile === "number" &&
+    Number.isFinite(flexPercentile)
+  ) {
+    const totalWeight = soloWeight + flexWeight;
+
+    profile.overallSkillScore =
+      totalWeight > 0
+        ? (
+            manualPercentile * soloWeight +
+            flexPercentile * flexWeight
+          ) / totalWeight
+        : manualPercentile;
+
+  } else {
+    profile.overallSkillScore = manualPercentile;
+  }
+
+  profile.skillScore = profile.overallSkillScore;
+
+  return profile;
+  }
+
+
+
+/**
+ * Retrieve 10 Riot profiles and temporarily store them.
+ * The frontend uses the returned sessionToken for team generation.
+ */
+
+function retrievePlayers(riotIds) {
+
+  const retrieval = getAllPlayers_(riotIds);
+
+  if (retrieval.failedPlayers > 0) {
+    return {
+      ok: false,
+      error: "Some players could not be retrieved.",
+      failures: retrieval.failures
+    };
+  }
+
+  // Keep the fields required by the rank fallback and optimizer.
+  const profiles = retrieval.players.map(player => {
+
+    const p = player.profile;
+
+    return {
+      riotId: p.riotId,
+      puuid: p.puuid,
+
+      ranks: p.ranks,
+
+      soloPercentile: p.soloPercentile,
+      flexPercentile: p.flexPercentile,
+
+      overallSkillScore: p.overallSkillScore,
+      skillScore: p.skillScore,
+
+      rolePreferences: p.rolePreferences,
+
+      rolePreferenceSource: p.rolePreferenceSource,
+      roleConfidence: p.roleConfidence,
+      primaryRole: p.primaryRole,
+      secondaryRole: p.secondaryRole,
+      needsManualRoleSelection: p.needsManualRoleSelection,
+
+      rankDistributionVersion: p.rankDistributionVersion,
+      retrieval: p.retrieval
+    };
+
+  });
+
+  const playersForFrontend = profiles.map(profile => ({
+
+    riotId: profile.riotId,
+
+    soloRank: profile.ranks.solo
+      ? profile.ranks.solo.display
+      : "Unranked",
+
+    flexRank: profile.ranks.flex
+      ? profile.ranks.flex.display
+      : "Unranked",
+
+    needsManualRank: !(
+      profile.ranks.solo &&
+      profile.ranks.solo.tier
+    ),
+
+    needsManualRoleSelection:
+      profile.needsManualRoleSelection,
+
+    rolePreferenceSource:
+      profile.rolePreferenceSource,
+
+    roleConfidence:
+      profile.roleConfidence,
+
+    primaryRole:
+      profile.primaryRole,
+
+    secondaryRole:
+      profile.secondaryRole
+
+  }));
+
+  const sessionToken = Utilities.getUuid();
+  const cache = CacheService.getScriptCache();
+
+  const serialized = JSON.stringify(profiles);
+
+  // Keep individual cache entries below the CacheService size limit.
+  const chunkSize = 80000;
+  const chunks = [];
+
+  for (let i = 0; i < serialized.length; i += chunkSize) {
+    chunks.push(serialized.substring(i, i + chunkSize));
+  }
+
+  // Avoid exceeding the script cache's total capacity.
+  if (serialized.length > 900000) {
+    throw new Error(
+      "Retrieved profile data is too large to store temporarily."
+    );
+  }
+
+  const cacheKeys = [];
+
+  try {
+
+    chunks.forEach((chunk, index) => {
+
+      const key =
+        "riot_session_" + sessionToken + "_chunk_" + index;
+
+      cache.put(key, chunk, 21600);
+      cacheKeys.push(key);
+
+    });
+
+    // Store metadata last, so incomplete sessions cannot be used.
+    cache.put(
+      "riot_session_" + sessionToken + "_meta",
+      JSON.stringify({
+        chunkCount: chunks.length,
+        createdAt: new Date().toISOString()
+      }),
+      21600
+    );
+
+  } catch (error) {
+
+    cacheKeys.forEach(key => cache.remove(key));
+
+    throw new Error(
+      "Unable to save retrieved profiles temporarily: " +
+      error.message
+    );
+
+  }
+
+  return {
+    ok: true,
+    sessionToken: sessionToken,
+    players: playersForFrontend
+  };
+
+  }
+
+
+/**
+ * Generate teams using previously retrieved profiles.
+ * Does not call the Riot API again.
+ */
+
+function generateTeams(sessionToken, manualRanks, manualRoles) {
+
+  if (!sessionToken) {
+    throw new Error("Missing player retrieval session.");
+  }
+
+  const cache = CacheService.getScriptCache();
+
+  const metaKey =
+    "riot_session_" + sessionToken + "_meta";
+
+  const metaString = cache.get(metaKey);
+
+  if (!metaString) {
+    throw new Error(
+      "Your player session has expired. Please retrieve the players again."
+    );
+  }
+
+  const metadata = JSON.parse(metaString);
+
+  let serialized = "";
+
+  for (let i = 0; i < metadata.chunkCount; i++) {
+
+    const key =
+      "riot_session_" + sessionToken + "_chunk_" + i;
+
+    const chunk = cache.get(key);
+
+    if (chunk === null) {
+      throw new Error(
+        "Retrieved player data has expired. Please start again."
+      );
+    }
+
+    serialized += chunk;
+  }
+
+  const profiles = JSON.parse(serialized);
+
+  manualRanks = manualRanks || {};
+  manualRoles = manualRoles || {};
+
+  const validRoles = [
+    "TOP",
+    "JUNGLE",
+    "MIDDLE",
+    "BOTTOM",
+    "SUPPORT"
+  ];
+
+  // Apply manual ranks or mark skipped players as missing.
+  profiles.forEach(profile => {
+
+    const manualRank = manualRanks[profile.riotId] || null;
+
+    applyManualSoloRankFallback_(
+      profile,
+      manualRank
+    );
+
+  });
+
+  // Identify players who still have no usable skill score.
+  const missingPlayers = profiles
+    .filter(profile =>
+      typeof profile.overallSkillScore !== "number" ||
+      !Number.isFinite(profile.overallSkillScore)
+    )
+    .map(profile => profile.riotId);
+
+  // Apply manual role selections where match history is insufficient.
+  const missingRolePlayers = [];
+  const invalidRolePlayers = [];
+
+  profiles.forEach(profile => {
+
+    if (!profile.needsManualRoleSelection) {
+      return;
+    }
+
+    const selection = manualRoles[profile.riotId];
+
+    if (!selection) {
+      missingRolePlayers.push(profile.riotId);
+      return;
+    }
+
+    const primaryRole = selection.primaryRole;
+    const secondaryRole = selection.secondaryRole;
+
+    const validPrimary =
+      validRoles.includes(primaryRole);
+
+    const validSecondary =
+      validRoles.includes(secondaryRole);
+
+    if (
+      !validPrimary ||
+      !validSecondary ||
+      primaryRole === secondaryRole
+    ) {
+      invalidRolePlayers.push(profile.riotId);
+      return;
+    }
+
+    // Initialize all role preferences to zero.
+    const rolePreferences = {};
+
+    validRoles.forEach(role => {
+      rolePreferences[role] = 0;
+    });
+
+    // Apply normalized manual preference scores.
+    rolePreferences[primaryRole] = 0.625;
+    rolePreferences[secondaryRole] = 0.375;
+
+    profile.rolePreferences = Object.fromEntries(
+      Object.entries(rolePreferences).sort(
+        (a, b) => b[1] - a[1]
+      )
+    );
+
+    profile.primaryRole = primaryRole;
+    profile.secondaryRole = secondaryRole;
+
+    profile.roleConfidence = 1;
+    profile.rolePreferenceSource = "MANUAL";
+    profile.needsManualRoleSelection = false;
+
+  });
+
+  if (
+    missingPlayers.length > 0 ||
+    missingRolePlayers.length > 0 ||
+    invalidRolePlayers.length > 0
+  ) {
+
+    return {
+      ok: false,
+
+      missingPlayers: missingPlayers,
+      missingRolePlayers: missingRolePlayers,
+      invalidRolePlayers: invalidRolePlayers,
+
+      error: "Some players still need valid rank or role information."
+    };
+
+  }
+
+  // Generate the best team arrangement.
+  const result = optimizeTeams_(profiles);
+
+  // Remove temporary session data after successful generation.
+  for (let i = 0; i < metadata.chunkCount; i++) {
+    cache.remove(
+      "riot_session_" + sessionToken + "_chunk_" + i
+    );
+  }
+
+  cache.remove(metaKey);
+
+  return {
+    ok: true,
+    result: result
+  };
+
+  }
+
+
+
+function doGet(e) {
+
+  // Serve Riot verification text file
+  if (e && e.pathInfo === "riot.txt") {
+    return ContentService
+      .createTextOutput("b459fee9-6f7e-40d2-9725-e9f8b72a8abf")
+      .setMimeType(ContentService.MimeType.TEXT);
+  }
+
+  // Serve the normal team generator interface
+  return HtmlService
+    .createHtmlOutputFromFile("Window")
+    .setTitle("League Tools - Team Generator")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}

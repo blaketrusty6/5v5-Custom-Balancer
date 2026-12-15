@@ -1,0 +1,1161 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding: 16px;
+      margin: 0;
+      color: #202124;
+    }
+
+    .hint {
+      font-size: 12px;
+      opacity: 0.8;
+      margin-bottom: 12px;
+    }
+
+    .player-inputs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .player-input {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      cursor: pointer;
+      background: white;
+    }
+
+    button.primary {
+      background: #1a73e8;
+      color: white;
+      border-color: #1a73e8;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .error {
+      color: #b00020;
+      margin-top: 10px;
+      white-space: pre-wrap;
+    }
+
+    .status {
+      margin-top: 12px;
+      font-size: 13px;
+      white-space: pre-wrap;
+    }
+
+    .rank-card {
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 14px;
+      margin: 12px 0;
+    }
+
+    .rank-card h3 {
+      margin-top: 0;
+    }
+
+    .rank-card select,
+    .rank-card input {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 9px;
+      margin: 5px 0 10px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+
+    .teams {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .team {
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 10px;
+      min-width: 0;
+    }
+
+    .team h3 {
+      margin-top: 0;
+      text-align: center;
+    }
+
+    .player-row {
+      padding: 8px 2px;
+      border-bottom: 1px solid #eee;
+      font-size: 13px;
+    }
+
+    .player-name {
+      font-weight: bold;
+    }
+
+    .player-detail {
+      font-size: 12px;
+      color: #666;
+      margin-top: 3px;
+    }
+
+    .metrics {
+      margin: 15px 0;
+      padding: 10px;
+      background: #f5f5f5;
+      border-radius: 6px;
+    }
+
+    .metrics p {
+      margin: 6px 0;
+    }
+
+    .section {
+      margin-top: 18px;
+    }
+
+    @media (max-width: 550px) {
+      .player-inputs,
+      .teams {
+        grid-template-columns: 1fr;
+      }
+    }
+
+/* Combination selector */
+#combinationSelector {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.combination-tab {
+  padding: 10px 20px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #f5f5f5;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.combination-tab.active {
+  background: #2563eb;
+  color: white;
+  border-color: #2563eb;
+}
+
+/* Primary role indicator */
+.primary-role-indicator {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* New metrics */
+#combinationMetrics {
+  margin: 15px 0 25px;
+}
+
+.combination-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.metric-card {
+  padding: 15px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.metric-label {
+  font-size: 13px;
+  color: #666;
+  margin-bottom: 6px;
+}
+
+.metric-value {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.metric-detail {
+  font-size: 12px;
+  color: #666;
+  margin-top: 5px;
+}
+
+@media (max-width: 600px) {
+  .combination-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+  </style>
+</head>
+
+<body>
+
+  <!-- PLAYER ENTRY -->
+  <div id="pickerView">
+
+    <h2>League Tools - In-house team generator</h2>
+
+    <div class="hint">
+      Enter exactly 10 Riot IDs in GameName#TAG format.
+     
+    </div>
+
+    <div id="playerInputs" class="player-inputs"></div>
+
+    <div id="error" class="error"></div>
+    <div id="status" class="status"></div>
+
+    <div class="controls">
+      <button onclick="clearInputs()">Clear</button>
+
+      <button
+        id="retrieveButton"
+        class="primary"
+        onclick="startRetrieval()">
+        Retrieve Players
+      </button>
+    </div>
+
+  </div>
+
+
+  <!-- MANUAL RANK ENTRY -->
+  <div id="rankView" style="display:none;">
+
+    <h2>Previous Solo/Duo Rank</h2>
+
+    <div class="hint">
+      This player does not currently have a Solo/Duo rank.
+      Enter their most recent known Solo/Duo rank.
+      You can skip if unknown.
+    </div>
+
+    <div id="rankProgress" class="status"></div>
+
+    <div class="rank-card">
+
+      <h3 id="rankPlayerName"></h3>
+
+      <label for="tier">Tier</label>
+      <select id="tier" onchange="updateDivisionOptions()">
+        <option value="">Select tier</option>
+        <option>IRON</option>
+        <option>BRONZE</option>
+        <option>SILVER</option>
+        <option>GOLD</option>
+        <option>PLATINUM</option>
+        <option>EMERALD</option>
+        <option>DIAMOND</option>
+        <option>MASTER</option>
+        <option>GRANDMASTER</option>
+        <option>CHALLENGER</option>
+      </select>
+
+      <label for="division">Division</label>
+      <select id="division">
+        <option value="">Select division</option>
+        <option value="IV">IV</option>
+        <option value="III">III</option>
+        <option value="II">II</option>
+        <option value="I">I</option>
+      </select>
+
+      <label for="lp">League Points (LP)</label>
+      <input
+        id="lp"
+        type="number"
+        min="0"
+        step="1"
+        placeholder="e.g. 45">
+
+      <div class="controls">
+
+        <button
+          class="primary"
+          onclick="saveManualRank()">
+          Save Rank
+        </button>
+
+        <button onclick="skipManualRank()">
+          Skip
+        </button>
+
+      </div>
+
+      <div id="rankError" class="error"></div>
+
+    </div>
+
+  </div>
+
+  <!-- MANUAL ROLE ENTRY -->
+  <div id="roleView" style="display:none;">
+
+    <h2>Role Preferences</h2>
+
+    <div class="hint">
+      We could not determine this player's role preferences
+      reliably from recent match history. Select their primary
+      and secondary roles.
+    </div>
+
+    <div id="roleProgress" class="status"></div>
+
+    <div class="rank-card">
+
+      <h3 id="rolePlayerName"></h3>
+
+      <label for="primaryRole">Primary Role</label>
+      <select id="primaryRole">
+        <option value="">Select primary role</option>
+        <option value="TOP">Top</option>
+        <option value="JUNGLE">Jungle</option>
+        <option value="MIDDLE">Mid</option>
+        <option value="BOTTOM">ADC / Bottom</option>
+        <option value="SUPPORT">Support</option>
+      </select>
+
+      <label for="secondaryRole">Secondary Role</label>
+      <select id="secondaryRole">
+        <option value="">Select secondary role</option>
+        <option value="TOP">Top</option>
+        <option value="JUNGLE">Jungle</option>
+        <option value="MIDDLE">Mid</option>
+        <option value="BOTTOM">ADC / Bottom</option>
+        <option value="SUPPORT">Support</option>
+      </select>
+
+      <div class="controls">
+
+        <button
+          class="primary"
+          onclick="saveManualRole()">
+          Save Roles
+        </button>
+
+      </div>
+
+      <div id="roleError" class="error"></div>
+
+    </div>
+
+  </div>
+
+
+  <!-- RESULTS -->
+  <div id="resultsView" style="display:none;">
+
+    <h2>Generated Teams</h2>
+
+    <div class="teams">
+
+      <div class="team">
+        <h3>TEAM A</h3>
+        <div id="teamA"></div>
+        <p>Average Skill: <strong id="avgA"></strong></p>
+      </div>
+
+      <div class="team">
+        <h3>TEAM B</h3>
+        <div id="teamB"></div>
+        <p>Average Skill: <strong id="avgB"></strong></p>
+      </div>
+
+    </div>
+
+    <button class="primary" onclick="backToPicker()">
+      Start Again
+    </button>
+
+  </div>
+
+
+  <script>
+
+  let sessionToken = null;
+  let retrievedPlayers = [];
+
+  let manualRanks = {};
+  let manualRoles = {};
+
+  let playersNeedingRank = [];
+  let currentRankIndex = 0;
+
+  let playersNeedingRole = [];
+  let currentRoleIndex = 0;
+
+
+
+    // Build 10 Riot ID input fields.
+    function buildInputs() {
+
+      const container =
+        document.getElementById('playerInputs');
+
+      container.innerHTML = '';
+
+      for (let i = 1; i <= 10; i++) {
+
+        const input = document.createElement('input');
+
+        input.type = 'text';
+        input.className = 'player-input';
+        input.id = 'riotId' + i;
+        input.placeholder = 'Player ' + i + ' - GameName#TAG';
+        input.autocomplete = 'off';
+
+        container.appendChild(input);
+
+      }
+
+    }
+
+
+    function setError(message) {
+      document.getElementById('error').textContent =
+        message || '';
+    }
+
+
+    function setStatus(message) {
+      document.getElementById('status').textContent =
+        message || '';
+    }
+
+
+    function clearInputs() {
+
+      for (let i = 1; i <= 10; i++) {
+        document.getElementById('riotId' + i).value = '';
+      }
+
+      setError('');
+      setStatus('');
+
+    }
+
+
+    function getRiotIds() {
+
+      const ids = [];
+
+      for (let i = 1; i <= 10; i++) {
+
+        ids.push(
+          document.getElementById('riotId' + i)
+            .value.trim()
+        );
+
+      }
+
+      return ids;
+
+    }
+
+
+    function validateRiotIds(ids) {
+
+      if (ids.some(id => !id)) {
+        return 'Please enter all 10 Riot IDs.';
+      }
+
+      if (ids.some(id => {
+        const parts = id.split('#');
+        return parts.length !== 2 ||
+          !parts[0].trim() ||
+          !parts[1].trim();
+      })) {
+        return 'Every Riot ID must use GameName#TAG format.';
+      }
+
+      const normalized = ids.map(id => id.toLowerCase());
+
+      if (new Set(normalized).size !== 10) {
+        return 'Duplicate Riot IDs were entered.';
+      }
+
+      return null;
+
+    }
+
+
+    // STEP 1: Retrieve Riot profiles.
+    function startRetrieval() {
+
+      const ids = getRiotIds();
+      const validationError = validateRiotIds(ids);
+
+      if (validationError) {
+        setError(validationError);
+        return;
+      }
+
+      const button =
+        document.getElementById('retrieveButton');
+
+      button.disabled = true;
+
+      setError('');
+      setStatus(
+        'Retrieving Riot profiles and match history. ' +
+        'This may take several minutes.'
+      );
+
+      google.script.run
+
+        .withSuccessHandler(res => {
+
+          button.disabled = false;
+
+          if (!res || !res.ok) {
+
+            let message = res && res.error
+              ? res.error
+              : 'Player retrieval failed.';
+
+            if (res && res.failures) {
+              message += '\n' + res.failures.map(f =>
+                f.riotId + ': ' + f.error
+              ).join('\n');
+            }
+
+            setError(message);
+            setStatus('');
+            return;
+
+          }
+
+          
+            sessionToken = res.sessionToken;
+            retrievedPlayers = res.players || [];
+
+            manualRanks = {};
+            manualRoles = {};
+
+            playersNeedingRank = retrievedPlayers.filter(
+              player => player.needsManualRank
+            );
+
+            playersNeedingRole = retrievedPlayers.filter(
+              player => player.needsManualRoleSelection
+            );
+
+            currentRankIndex = 0;
+            currentRoleIndex = 0;
+
+            if (playersNeedingRank.length > 0) {
+              showNextRankPrompt();
+            } else if (playersNeedingRole.length > 0) {
+              showNextRolePrompt();
+            } else {
+              generateTeams();
+            }
+
+
+        })
+
+        .withFailureHandler(err => {
+
+          button.disabled = false;
+
+          setError(err.message || String(err));
+          setStatus('');
+
+        })
+
+        .retrievePlayers(ids);
+
+    }
+
+
+    // STEP 2: Sequential manual rank prompts.
+    function showNextRankPrompt() {
+
+      if (currentRankIndex >= playersNeedingRank.length) {
+
+      if (playersNeedingRole.length > 0) {
+      showNextRolePrompt();
+      } else {
+      generateTeams();
+      }
+
+  return;
+}
+
+      const player =
+        playersNeedingRank[currentRankIndex];
+
+      document.getElementById('pickerView').style.display =
+        'none';
+
+      document.getElementById('resultsView').style.display =
+        'none';
+
+      document.getElementById('rankView').style.display =
+        'block';
+
+      document.getElementById('rankPlayerName').textContent =
+        player.riotId;
+
+      document.getElementById('rankProgress').textContent =
+        'Player ' + (currentRankIndex + 1) +
+        ' of ' + playersNeedingRank.length +
+        ' requiring a previous rank.';
+
+      document.getElementById('tier').value = '';
+      document.getElementById('division').value = '';
+      document.getElementById('lp').value = '';
+
+      updateDivisionOptions();
+
+      document.getElementById('rankError').textContent = '';
+
+    }
+
+
+    function updateDivisionOptions() {
+
+      const tier =
+        document.getElementById('tier').value;
+
+      const division =
+        document.getElementById('division');
+
+      const apex = [
+        'MASTER',
+        'GRANDMASTER',
+        'CHALLENGER'
+      ].includes(tier);
+
+      division.disabled = apex;
+
+      if (apex) {
+        division.value = '';
+        division.innerHTML =
+          '<option value="">Not applicable</option>';
+      } else {
+        division.disabled = false;
+        division.innerHTML = `
+          <option value="">Select division</option>
+          <option value="IV">IV</option>
+          <option value="III">III</option>
+          <option value="II">II</option>
+          <option value="I">I</option>
+        `;
+      }
+
+    }
+
+
+    function saveManualRank() {
+
+      const player =
+        playersNeedingRank[currentRankIndex];
+
+      const tier =
+        document.getElementById('tier').value;
+
+      const division =
+        document.getElementById('division').value;
+
+      const lpValue =
+        document.getElementById('lp').value;
+
+      const apex = [
+        'MASTER',
+        'GRANDMASTER',
+        'CHALLENGER'
+      ].includes(tier);
+
+      if (!tier) {
+        document.getElementById('rankError').textContent =
+          'Please select a tier.';
+        return;
+      }
+
+      if (!apex && !division) {
+        document.getElementById('rankError').textContent =
+          'Please select a division.';
+        return;
+      }
+
+      if (
+        lpValue.trim() === '' ||
+        !Number.isFinite(Number(lpValue)) ||
+        Number(lpValue) < 0
+      ) {
+        document.getElementById('rankError').textContent =
+          'Please enter a valid non-negative LP value.';
+        return;
+      }
+
+      manualRanks[player.riotId] = {
+        tier: tier,
+        division: apex ? null : division,
+        lp: Number(lpValue)
+      };
+
+      currentRankIndex++;
+
+      showNextRankPrompt();
+
+    }
+
+
+    function skipManualRank() {
+
+      // Leaving this player out of manualRanks marks them MISSING.
+      currentRankIndex++;
+
+      showNextRankPrompt();
+
+    }
+
+function showNextRolePrompt() {
+
+  if (currentRoleIndex >= playersNeedingRole.length) {
+    generateTeams();
+    return;
+  }
+
+  const player =
+    playersNeedingRole[currentRoleIndex];
+
+  document.getElementById('pickerView').style.display =
+    'none';
+
+  document.getElementById('rankView').style.display =
+    'none';
+
+  document.getElementById('resultsView').style.display =
+    'none';
+
+  document.getElementById('roleView').style.display =
+    'block';
+
+  document.getElementById('rolePlayerName').textContent =
+    player.riotId;
+
+  document.getElementById('roleProgress').textContent =
+    'Player ' + (currentRoleIndex + 1) +
+    ' of ' + playersNeedingRole.length +
+    ' requiring role preferences.';
+
+  document.getElementById('primaryRole').value = '';
+  document.getElementById('secondaryRole').value = '';
+
+  document.getElementById('roleError').textContent = '';
+
+}
+
+
+function saveManualRole() {
+
+  const player =
+    playersNeedingRole[currentRoleIndex];
+
+  const primaryRole =
+    document.getElementById('primaryRole').value;
+
+  const secondaryRole =
+    document.getElementById('secondaryRole').value;
+
+  const error =
+    document.getElementById('roleError');
+
+  if (!primaryRole || !secondaryRole) {
+    error.textContent =
+      'Please select both a primary and secondary role.';
+    return;
+  }
+
+  if (primaryRole === secondaryRole) {
+    error.textContent =
+      'Primary and secondary roles must be different.';
+    return;
+  }
+
+  manualRoles[player.riotId] = {
+    primaryRole: primaryRole,
+    secondaryRole: secondaryRole
+  };
+
+  currentRoleIndex++;
+
+  showNextRolePrompt();
+
+}
+
+
+    // STEP 3: Generate teams using saved profiles.
+    
+function generateTeams() {
+
+  document.getElementById('rankView').style.display =
+    'none';
+
+  document.getElementById('roleView').style.display =
+    'none';
+
+  document.getElementById('pickerView').style.display =
+    'none';
+
+  document.getElementById('resultsView').style.display =
+    'none';
+
+  setError('');
+
+  setStatus(
+    'Generating teams using retrieved player data...'
+  );
+
+  google.script.run
+
+    .withSuccessHandler(res => {
+
+      setStatus('');
+
+      if (!res || !res.ok) {
+
+        let message = res && res.error
+          ? res.error
+          : 'Team generation failed.';
+
+        if (res && res.missingPlayers &&
+            res.missingPlayers.length > 0) {
+
+          message +=
+            '\nPlayers missing usable rank information: ' +
+            res.missingPlayers.join(', ');
+
+        }
+
+        if (res && res.missingRolePlayers &&
+            res.missingRolePlayers.length > 0) {
+
+          message +=
+            '\nPlayers missing role selections: ' +
+            res.missingRolePlayers.join(', ');
+
+        }
+
+        if (res && res.invalidRolePlayers &&
+            res.invalidRolePlayers.length > 0) {
+
+          message +=
+            '\nPlayers with invalid role selections: ' +
+            res.invalidRolePlayers.join(', ');
+
+        }
+
+        setError(message);
+
+        document.getElementById('pickerView').style.display =
+          'block';
+
+        return;
+
+      }
+
+      renderResults(res.result);
+
+    })
+
+    .withFailureHandler(err => {
+
+      setStatus('');
+
+      setError(err.message || String(err));
+
+      document.getElementById('pickerView').style.display =
+        'block';
+
+    })
+
+    .generateTeams(sessionToken, manualRanks, manualRoles);
+
+}
+
+
+
+    // STEP 4: Display actual optimizer output.
+
+function renderResults(result) {
+
+  if (!result || (!result.combinations && !result.teams)) {
+    setError('No team results were returned.');
+    document.getElementById('pickerView').style.display = 'block';
+    return;
+  }
+
+  // Support both the new combinations format and the old format.
+  const combinations = result.combinations || [{
+    label: 'Primary',
+    teams: result.teams,
+    metrics: result.metrics || {}
+  }];
+
+  let activeCombinationIndex = 0;
+
+  function renderTeam(players) {
+
+    return players.map(player => {
+
+      const rank = player.ranks &&
+        player.ranks.solo
+          ? player.ranks.solo.display
+          : 'Unranked';
+
+      const source =
+        player.ranks &&
+        player.ranks.solo &&
+        player.ranks.solo.source === 'MANUAL_PREVIOUS'
+          ? 'Manual previous rank'
+          : 'Riot current rank';
+
+      const primaryRole = player.isPrimaryRole === true;
+
+      return `
+        <div class="player-row">
+          <div class="player-name">
+            ${escapeHtml(player.riotId)}
+            — ${escapeHtml(player.role)}
+            ${primaryRole
+              ? '<span class="primary-role-indicator">Primary role</span>'
+              : ''}
+          </div>
+
+          <div class="player-detail">
+            Percentile Rank: ${Number(player.overallSkillScore).toFixed(2)}
+            | Role preference:
+            ${Number(player.rolePreferenceScore).toFixed(3)}
+          </div>
+
+          <div class="player-detail">
+            ${escapeHtml(rank)}
+            (${escapeHtml(source)})
+          </div>
+        </div>
+      `;
+
+    }).join('');
+  }
+
+  // Create the combination selector.
+  let selector = document.getElementById('combinationSelector');
+
+  if (!selector) {
+    selector = document.createElement('div');
+    selector.id = 'combinationSelector';
+
+    const resultsView = document.getElementById('resultsView');
+    resultsView.insertBefore(
+      selector,
+      resultsView.firstChild
+    );
+  }
+
+  selector.innerHTML = combinations.map((combination, index) => `
+    <button
+      type="button"
+      class="combination-tab ${index === 0 ? 'active' : ''}"
+      data-index="${index}">
+      ${escapeHtml(combination.label || 'Combination ' + (index + 1))}
+    </button>
+  `).join('');
+
+  // Hide obsolete metric fields and average-score displays.
+  [
+    'avgA',
+    'avgB',
+    'minimumGap',
+    'roleFit',
+    'matchupGap',
+    'eligibleSplits'
+  ].forEach(id => {
+    const element = document.getElementById(id);
+
+    if (element) {
+      element.parentElement.style.display = 'none';
+    }
+  });
+
+  // Create the new metrics display.
+  let metricsPanel = document.getElementById('combinationMetrics');
+
+  if (!metricsPanel) {
+    metricsPanel = document.createElement('div');
+    metricsPanel.id = 'combinationMetrics';
+
+    selector.insertAdjacentElement('afterend', metricsPanel);
+  }
+
+  function displayCombination(index) {
+
+    activeCombinationIndex = index;
+
+    const combination = combinations[index];
+    const teamA = combination.teams.A;
+    const teamB = combination.teams.B;
+    const metrics = combination.metrics || {};
+
+    document.getElementById('teamA').innerHTML =
+      renderTeam(teamA.players);
+
+    document.getElementById('teamB').innerHTML =
+      renderTeam(teamB.players);
+
+    const primaryA = metrics.primaryRoleAssignmentsA || 0;
+    const primaryB = metrics.primaryRoleAssignmentsB || 0;
+    const primaryTotal = metrics.primaryRoleAssignments ||
+      (primaryA + primaryB);
+
+    const skillGap = Number(metrics.skillGap);
+
+    metricsPanel.innerHTML = `
+      <div class="combination-metrics-grid">
+
+        <div class="metric-card">
+          <div class="metric-label">Primary Role Assignments</div>
+          <div class="metric-value">${primaryTotal}/10</div>
+          <div class="metric-detail">
+            Team A: ${primaryA}/5
+            | Team B: ${primaryB}/5
+          </div>
+        </div>
+
+        <div class="metric-card">
+          <div class="metric-label">Skill Balance Gap</div>
+          <div class="metric-value">
+            ${Number.isFinite(skillGap) ? skillGap.toFixed(3) : 'N/A'}
+          </div>
+          <div class="metric-detail">
+            Lower is more balanced
+          </div>
+        </div>
+
+      </div>
+    `;
+
+    selector.querySelectorAll('.combination-tab').forEach(
+      (button, buttonIndex) => {
+        button.classList.toggle(
+          'active',
+          buttonIndex === index
+        );
+      }
+    );
+  }
+
+  // Attach tab interactions.
+  selector.querySelectorAll('.combination-tab').forEach(button => {
+
+    button.addEventListener('click', function() {
+      displayCombination(Number(this.dataset.index));
+    });
+
+  });
+
+  // Show the primary combination initially.
+  displayCombination(activeCombinationIndex);
+
+  document.getElementById('pickerView').style.display = 'none';
+  document.getElementById('rankView').style.display = 'none';
+  document.getElementById('resultsView').style.display = 'block';
+
+}
+
+
+
+    function escapeHtml(value) {
+
+      return String(value).replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      })[ch]);
+
+    }
+
+
+    function backToPicker() {
+
+      sessionToken = null;
+      retrievedPlayers = [];
+
+      manualRanks = {};
+      manualRoles = {};
+
+      playersNeedingRank = [];
+      currentRankIndex = 0;
+
+      playersNeedingRole = [];
+      currentRoleIndex = 0;
+
+      document.getElementById('resultsView').style.display =
+        'none';
+
+      document.getElementById('rankView').style.display =
+        'none';
+      document.getElementById('roleView').style.display =
+        'none';
+
+      document.getElementById('pickerView').style.display =
+        'block';
+
+      setError('');
+      setStatus('');
+
+      clearInputs();
+
+    }
+
+
+    // Initialize form.
+    buildInputs();
+
+  </script>
+
+</body>
+</html>
